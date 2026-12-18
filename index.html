@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -63,7 +62,7 @@ footer{color:#777;text-align:center;font-size:12px;padding:22px}
 <main>
 <section id="loginBox" class="section" style="max-width:430px">
   <h2>Iniciar sesión</h2>
-  <p class="note">Acceso provisional para el prototipo.</p>
+  <p class="note">Acceso protegido mediante Firebase Authentication y perfil de administrador activo.</p>
   <form id="loginForm">
     <label>Correo electrónico
       <input id="usuarioInput" type="email" autocomplete="username" required>
@@ -82,7 +81,7 @@ footer{color:#777;text-align:center;font-size:12px;padding:22px}
     <button class="btn-secondary" type="button" onclick="cerrarSesion()">Cerrar sesión</button>
   </div>
   <div id="mensaje" class="message" role="status" aria-live="polite"></div>
-  <p class="note">Los datos se guardan en este navegador. Esta versión todavía no sincroniza entre dispositivos.</p>
+  <p class="note">Los cambios se guardan localmente como respaldo y se sincronizan con Firestore cuando la base de datos está inicializada. Si Firestore está vacío, la migración requiere confirmación manual.</p>
 </section>
 
 <div class="stats">
@@ -308,7 +307,6 @@ footer{color:#777;text-align:center;font-size:12px;padding:22px}
 'use strict';
 
 // Firebase: conexión de autenticación y lectura del perfil del usuario.
-// En esta primera etapa NO se modifica el almacenamiento local ni el CRUD.
 const firebaseConfig = {
   apiKey: "AIzaSyAhHYvFMrxkmP8vAw2Db6oAEbg91RxCpBE",
   authDomain: "ventha-micheladas.firebaseapp.com",
@@ -327,10 +325,6 @@ const db = firebase.firestore();
 
 // =====================================================
 // CAPA CENTRAL DE DATOS DE VENTHA
-// Todas las futuras herramientas deben utilizar este servicio
-// para consultar y modificar Firestore, en lugar de conectarse
-// directamente a la base de datos desde cada módulo.
-// Esta incorporación no cambia todavía el CRUD local existente.
 // =====================================================
 const VenthaData = (() => {
   const COLECCIONES = Object.freeze([
@@ -428,7 +422,8 @@ const VenthaData = (() => {
   async function guardarLote(documentos) {
     await validarAdministrador();
     if (!Array.isArray(documentos) || documentos.length === 0) {
-      throw new Error('No hay documentos para guardar.');
+
+          throw new Error('No hay documentos para guardar.');
     }
     if (documentos.length > 450) {
       throw new Error('El lote supera el límite preventivo de 450 documentos.');
@@ -733,8 +728,22 @@ function iniciarSincronizacionNube() {
   if (detenerInventarioNube) detenerInventarioNube();
   nubeLista = false;
   detenerInventarioNube = VenthaData.escucharInventario(datos=>{
-    // Firestore entrega unidades y presentaciones como documentos, pero
-    // el resto de la aplicación trabaja con arreglos de texto.
+    // No se reemplaza el inventario local si Firestore todavía está vacío.
+    // En ese caso, el usuario debe ejecutar la migración explícita desde
+    // Respaldo. Esto evita que una colección vacía borre datos del navegador.
+    const totalRemoto = datos.categorias.length + datos.unidades.length +
+      datos.presentaciones.length + datos.productos.length + datos.movimientos.length;
+
+    if (totalRemoto === 0) {
+      nubeLista = false;
+      ultimoEstadoNube = null;
+      actualizarTodo();
+      mensaje('Firebase está conectado, pero sus colecciones están vacías. Conservamos los datos locales. Ve a Respaldo y ejecuta la migración cuando estés listo.');
+      return;
+    }
+
+    // Cuando ya existe información en la nube, Firestore es la fuente
+    // compartida de verdad y actualiza la copia local de este dispositivo.
     categorias = datos.categorias;
     unidades = datos.unidades;
     presentaciones = datos.presentaciones;
@@ -745,10 +754,12 @@ function iniciarSincronizacionNube() {
     nubeLista = true;
     guardarTodoLocal();
     actualizarTodo();
-    mensaje('VENTHA está conectado. Inventario sincronizado en tiempo real.');
+    mensaje('VENTHA está conectado. Inventario sincronizado con Firestore.');
   },error=>{
     console.error('Error escuchando los cambios de Firebase:',error);
-    mensaje('No se pudo mantener la sincronización en tiempo real: ' + (error.message || 'Verifica tu conexión.'),true);
+    nubeLista = false;
+    ultimoEstadoNube = null;
+    mensaje('No se pudo sincronizar con Firebase: ' + (error.message || 'Verifica tu conexión y las reglas de Firestore.'),true);
   });
 }
 
@@ -842,7 +853,8 @@ function registrarAltaProducto(e) {
   e.preventDefault();
 
   try {
-    if(!sesion) throw Error('Inicia sesión para continuar.');
+
+      if(!sesion) throw Error('Inicia sesión para continuar.');
 
     const nombre = $('nombreNuevo').value.trim();
     const categoria = $('categoriaNueva').value;
@@ -1209,8 +1221,7 @@ function registrarMovimientoFormulario(e) {
     mensaje(error.message,true);
   }
 }
-
-function celda(fila,valor) {
+  function celda(fila,valor) {
   const td = fila.insertCell();
   td.textContent = String(valor ?? '');
   return td;
@@ -1422,8 +1433,8 @@ async function migrarDatosAFirestore() {
   }
 
   const confirmar = confirm(
-    '¿Deseas migrar los datos de este navegador a Firebase?\\n\\n' +
-    'Se transferirán categorías, unidades, presentaciones, productos y movimientos.\\n\\n' +
+    '¿Deseas migrar los datos de este navegador a Firebase?\n\n' +
+    'Se transferirán categorías, unidades, presentaciones, productos y movimientos.\n\n' +
     'No se eliminarán los datos locales.'
   );
 
@@ -1540,16 +1551,16 @@ async function migrarDatosAFirestore() {
     );
 
     alert(
-      '¡Migración completada correctamente!\\n\\n' +
+      '¡Migración completada correctamente!\n\n' +
       'Documentos transferidos: ' + documentos.length +
-      '\\n\\nTus datos locales se conservaron.'
+      '\n\nTus datos locales se conservaron.'
     );
 
   } catch (error) {
     console.error('Error durante la migración:', error);
     mensaje(error.message || 'No se pudo completar la migración.', true);
     alert(
-      'No se completó la migración:\\n\\n' +
+      'No se completó la migración:\n\n' +
       (error.message || 'Error desconocido.')
     );
   }
